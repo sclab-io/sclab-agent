@@ -66,18 +66,25 @@ jobs:
             echo "use_existing=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Build Docker image
+      # linux/amd64 + linux/arm64 멀티아키. arm64 는 QEMU 로 빌드한다(Dockerfile 이 arm64 만 debian 베이스 사용).
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        run: echo "${{ secrets.DOCKER_HUB_TOKEN }}" | docker login -u sclabio --password-stdin
+
+      - name: Build and push Docker images
         run: |
           npm run build
-          docker build . \
+          docker buildx build . \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=false \
             -t sclabio/sclab-agent:latest \
-            -t sclabio/sclab-agent:${{ steps.get_version.outputs.version }}
-
-      - name: Push Docker images
-        run: |
-          echo "${{ secrets.DOCKER_HUB_TOKEN }}" | docker login -u sclabio --password-stdin
-          docker push sclabio/sclab-agent:latest
-          docker push sclabio/sclab-agent:${{ steps.get_version.outputs.version }}
+            -t sclabio/sclab-agent:${{ steps.get_version.outputs.version }} \
+            --push
 
       - name: Create git tag
         if: steps.get_version.outputs.use_existing != 'true'
