@@ -75,3 +75,33 @@ describe('APIHandler', () => {
     expect(runSQLSpy).toHaveBeenCalledWith('test-missing', expect.stringContaining("name = ''"), expect.any(Number));
   });
 });
+
+describe('APIHandler strict parameters (H-3)', () => {
+  const api = (SQL: string) => ({ path: '/p', SQL, injectionCheck: false, name: 'n', desc: '' });
+  beforeEach(() => (DBManager.runSQL as jest.Mock).mockReset());
+  afterEach(() => delete process.env.API_PARAM_STRICT);
+
+  test('blocks injection even when injectionCheck is off', async () => {
+    (App.agentConfig.getAPI as jest.Mock).mockResolvedValue(api('SELECT * FROM t WHERE id = #{id}'));
+    const run = jest.spyOn(DBManager, 'runSQL').mockResolvedValue([]);
+    const res = await APIHandler.handle({ path: '/p', query: { id: '1 OR 1=1' }, headers: {} } as any);
+    expect(res.status).toBe('error');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('escapes quotes for quoted placeholders and still runs', async () => {
+    (App.agentConfig.getAPI as jest.Mock).mockResolvedValue(api("SELECT * FROM t WHERE n = '#{n}'"));
+    const run = jest.spyOn(DBManager, 'runSQL').mockResolvedValue([]);
+    const res = await APIHandler.handle({ path: '/p', query: { n: "a' OR '1'='1" }, headers: {} } as any);
+    expect(res.status).toBe('ok');
+    expect(run.mock.calls[0][1]).toBe("SELECT * FROM t WHERE n = 'a'' OR ''1''=''1'");
+  });
+
+  test('API_PARAM_STRICT=0 keeps legacy behavior', async () => {
+    process.env.API_PARAM_STRICT = '0';
+    (App.agentConfig.getAPI as jest.Mock).mockResolvedValue(api('SELECT * FROM t WHERE id = #{id}'));
+    const run = jest.spyOn(DBManager, 'runSQL').mockResolvedValue([]);
+    await APIHandler.handle({ path: '/p', query: { id: '1 OR 1=1' }, headers: {} } as any);
+    expect(run.mock.calls[0][1]).toBe('SELECT * FROM t WHERE id = 1 OR 1=1');
+  });
+});

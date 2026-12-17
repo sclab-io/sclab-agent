@@ -3,7 +3,15 @@ import { App } from '../../app';
 import { USE_MYBATIS } from '../../config';
 import { DBManager } from '../../db/DBManager';
 import type { SCLABResponseData } from '../../types';
-import { hasSql, replaceString, getPlaceHolders } from '../../util/util';
+import {
+  hasSql,
+  replaceString,
+  getPlaceHolders,
+  safeReplaceString,
+  assertSafeMybatisParams,
+  isStrictParams,
+  UnsafeParamError,
+} from '../../util/util';
 import { CommonHandler } from '../CommonHandler';
 import MybatisMapper from 'mybatis-mapper';
 
@@ -31,7 +39,7 @@ export class APIHandler extends CommonHandler {
           reqData = req.query[paramKey];
 
           if (reqData && api.injectionCheck) {
-            if (hasSql(reqData)) {
+            if (hasSql(typeof reqData === 'string' ? reqData : JSON.stringify(reqData))) {
               return {
                 status: 'error',
                 result: `SQL injection detect with query param: ${paramKey}, ${reqData}`,
@@ -48,10 +56,15 @@ export class APIHandler extends CommonHandler {
       }
 
       let sql: string;
+      // API_PARAM_STRICT=0 이면 예전처럼 검사 없이 치환한다(호환용).
+      const strict = isStrictParams();
       if (USE_MYBATIS === '1') {
+        if (strict) {
+          assertSafeMybatisParams(api.SQL, valueObj);
+        }
         sql = MybatisMapper.getStatement('api', path, valueObj);
       } else {
-        sql = replaceString(api.SQL, valueObj);
+        sql = strict ? safeReplaceString(api.SQL, valueObj) : replaceString(api.SQL, valueObj);
       }
 
       const limit = /SELECT/i.test(sql) ? 10 : 0;
@@ -64,6 +77,9 @@ export class APIHandler extends CommonHandler {
 
       return { status: 'ok', result };
     } catch (e) {
+      if (e instanceof UnsafeParamError) {
+        return { status: 'error', result: e.message };
+      }
       return { status: 'error', result: e };
     }
   }

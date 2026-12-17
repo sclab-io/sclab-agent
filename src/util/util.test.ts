@@ -52,3 +52,37 @@ describe('util', () => {
     });
   });
 });
+
+import { safeReplaceString, assertSafeMybatisParams, UnsafeParamError } from './util';
+
+describe('safe parameter substitution (H-3)', () => {
+  test('quoted placeholder: quotes are doubled, normal values unchanged', () => {
+    expect(safeReplaceString("SELECT * FROM t WHERE a = '#{x}'", { x: "o'brien" })).toBe("SELECT * FROM t WHERE a = 'o''brien'");
+    expect(safeReplaceString('SELECT * FROM t WHERE a = \'${x}\' AND b = "${y}"', { x: 'abc', y: 'd e' })).toBe(
+      'SELECT * FROM t WHERE a = \'abc\' AND b = "d e"',
+    );
+    expect(safeReplaceString("LIKE '%#{x}%'", { x: '한글 값' })).toBe("LIKE '%한글 값%'");
+  });
+
+  test('quoted placeholder: classic breakout stays inside the literal; backslash rejected', () => {
+    const out = safeReplaceString("WHERE a = '#{x}'", { x: "1' OR '1'='1" });
+    expect(out).toBe("WHERE a = '1'' OR ''1''=''1'");
+    expect(() => safeReplaceString("WHERE a = '#{x}'", { x: "\\' OR 1=1 --" })).toThrow(UnsafeParamError);
+  });
+
+  test('bare placeholder: only safe tokens', () => {
+    expect(safeReplaceString('WHERE id = #{id} AND n IN (${ids}) ORDER BY ${col}', { id: 5, ids: '1,2,3', col: 'created_at' })).toBe(
+      'WHERE id = 5 AND n IN (1,2,3) ORDER BY created_at',
+    );
+    for (const bad of ['1 OR 1=1', '1;DROP TABLE t', '1/**/OR/**/1', '(select 1)', "1'", '-- x']) {
+      expect(() => safeReplaceString('WHERE id = #{id}', { id: bad })).toThrow(UnsafeParamError);
+    }
+  });
+
+  test('mybatis mode: only ${} values are checked', () => {
+    expect(() => assertSafeMybatisParams('WHERE a = #{x} ORDER BY ${c}', { x: "1' OR 1=1", c: 'name' })).not.toThrow();
+    expect(() => assertSafeMybatisParams('ORDER BY ${c}', { c: 'name; DROP TABLE t' })).toThrow(UnsafeParamError);
+    expect(() => assertSafeMybatisParams("WHERE a = '${c}'", { c: "x' OR '1'='1" })).toThrow(UnsafeParamError);
+    expect(() => assertSafeMybatisParams('ORDER BY ${o.col}', { o: { col: 'x y' } })).toThrow(UnsafeParamError);
+  });
+});
