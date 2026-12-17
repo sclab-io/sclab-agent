@@ -29,7 +29,7 @@ FROM build-${TARGETARCH} AS build
 WORKDIR /app
 COPY . .
 # 개발 의존성은 설치하지 않는다(dist 는 CI 에서 미리 빌드해 둔 것을 사용).
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 
 # ---- 실행 단계 ----
 FROM node:26-alpine AS runtime-amd64
