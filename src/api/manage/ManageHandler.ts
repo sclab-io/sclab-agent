@@ -14,7 +14,7 @@ import { maskDB, maskIOT, restoreDBSecrets, restoreIOTSecrets } from '../../util
 
 const dbOptionsSchema = z.object({
   host: z.string(),
-  port: z.optional(z.number()),
+  port: z.optional(z.number().int().min(1).max(65535)),
   user: z.optional(z.string()),
   password: z.optional(z.string()),
   authType: z.optional(z.enum(['basic', 'custom'])),
@@ -22,9 +22,9 @@ const dbOptionsSchema = z.object({
   catalog: z.optional(z.string()),
   schema: z.optional(z.string()),
   engine: z.optional(z.enum(['presto', 'trino'])),
-  maxPool: z.optional(z.number()),
-  minPool: z.optional(z.number()),
-  poolInc: z.optional(z.number()),
+  maxPool: z.optional(z.number().int().min(1).max(1000)),
+  minPool: z.optional(z.number().int().min(0).max(1000)),
+  poolInc: z.optional(z.number().int().min(0).max(1000)),
   allowPublicKeyRetrieval: z.optional(z.boolean()),
   ssl: z.optional(
     z
@@ -37,7 +37,7 @@ const dbOptionsSchema = z.object({
       .or(z.boolean()),
   ),
   sshHost: z.optional(z.string()),
-  sshPort: z.optional(z.number()),
+  sshPort: z.optional(z.number().int().min(1).max(65535)),
   sshUser: z.optional(z.string()),
   sshPassword: z.optional(z.string()),
   sshPrivateKey: z.optional(z.string()),
@@ -102,7 +102,7 @@ const iotInsertSchema = z.object({
   topic: z.string(),
   name: z.string(),
   SQL: z.string(),
-  interval: z.number(),
+  interval: z.number().min(1),
   broker: z.object({
     host: z.string(),
     clientId: z.string(),
@@ -115,7 +115,7 @@ const iotUpdateSchema = z.object({
   topic: z.string(),
   name: z.string(),
   SQL: z.string(),
-  interval: z.number(),
+  interval: z.number().min(1),
   broker: z.object({
     host: z.string(),
     clientId: z.string(),
@@ -377,6 +377,25 @@ export class ManageHandler extends CommonHandler {
   }
 
   static async dbConnectionTestWithDB(data: DB): Promise<SCLABResponseData> {
+    // 임시 연결을 만들기 전에 입력부터 검사한다.
+    dbInsertSchema.parse({ name: data && data.name, type: data && data.type, options: data && data.options });
+    checkDBHosts(data);
+    // 연결 테스트는 접속 풀·SSH 터널을 만들므로 동시에 너무 많이 실행하지 못하게 한다(CONNECTION_TEST_MAX, 기본 5, 0 이면 제한 없음).
+    const maxTests = parseInt(process.env.CONNECTION_TEST_MAX ?? '5', 10);
+    if (maxTests > 0 && ManageHandler.activeConnectionTests >= maxTests) {
+      return { status: 'error', result: 'Too many connection tests are running. Try again shortly.' };
+    }
+    ManageHandler.activeConnectionTests++;
+    try {
+      return await ManageHandler.runConnectionTestWithDB(data);
+    } finally {
+      ManageHandler.activeConnectionTests--;
+    }
+  }
+
+  static activeConnectionTests = 0;
+
+  private static async runConnectionTestWithDB(data: DB): Promise<SCLABResponseData> {
     // 화면에서 마스크된 값을 그대로 보낸 경우 저장된 값을 사용한다.
     // 수정 중 이름을 바꾼 경우 Studio 는 oldName 을 함께 보낸다.
     restoreDBSecrets(data, await App.agentConfig.getDatabase(data.oldName || data.name).catch(() => undefined));
