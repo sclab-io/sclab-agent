@@ -71,8 +71,10 @@ export class App {
 
   public async init() {
     this.app.all('/*', async (req: Request, res: Response) => {
-      const ip = req.headers['x-forwarded-for'] || req.ip;
-      logger.info(`path: ${req.path}, ip: ${ip}`);
+      const ip = String(req.headers['x-forwarded-for'] || req.ip)
+        .replace(/[^\x20-\x7e]/g, '?')
+        .slice(0, 200);
+      logger.info(`path: ${req.path.replace(/[^\x20-\x7e]/g, '?')}, ip: ${ip}`);
 
       let data: SCLABResponseData;
 
@@ -88,7 +90,11 @@ export class App {
           };
         }
 
-        if (data.status === 'error') {
+        if (data.status === 'error' && req.path.startsWith('/api') && process.env.API_DETAILED_ERRORS !== '1') {
+          // /api 호출자에게는 DB 오류 상세(SQL, 호스트, 계정 등)를 돌려주지 않고 서버 로그에만 남긴다. 예전 동작은 API_DETAILED_ERRORS=1.
+          logger.error(`API error ${req.path}: ${JSON.stringify(data.result)}`);
+          data.result = { message: typeof data.result === 'string' ? data.result : 'Query failed. See agent log for details.' };
+        } else if (data.status === 'error') {
           if (typeof data.result === 'object') {
             const error = JSON.stringify(data.result);
             const errData = JSON.parse(error);
@@ -228,7 +234,17 @@ export class App {
   }
 
   private initializeMiddlewares() {
-    this.app.use(morgan('combined', { stream }));
+    // 접근 로그에는 쿼리스트링 값(조회 조건·개인정보 가능)을 남기지 않는다. LOG_QUERY=1 이면 예전처럼 전체 URL 을 남긴다.
+    morgan.token('safe-url', (req: Request) => {
+      const url = req.originalUrl || req.url;
+      return process.env.LOG_QUERY === '1' ? url : url.split('?')[0];
+    });
+    this.app.use(
+      morgan(
+        ':remote-addr - :remote-user [:date[clf]] ":method :safe-url HTTP/:http-version" :status :res[content-length] ":referrer" ":user-agent"',
+        { stream },
+      ),
+    );
     this.app.use(hpp());
     this.app.use(helmet());
     this.app.use(compression());
@@ -254,7 +270,7 @@ export class App {
     res.writeHead(status, {
       'Content-Type': 'application/json',
     });
-    res.end(JSON.stringify({ error: err }));
+    res.end(JSON.stringify({ error: err instanceof Error ? { message: err.message } : err }));
   }
 
   public response(res: Response, data: SCLABResponseData, status: number = 200) {

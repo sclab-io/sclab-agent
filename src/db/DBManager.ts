@@ -805,6 +805,8 @@ export class DBManager {
       try {
         logger.debug(`DB NAME : ${name}`);
         const dbClient = DBManager.getClient(name);
+        // 환경변수·AWS 비밀이 치환되기 전의 SQL 을 로그에 남긴다(비밀값이 로그에 들어가지 않도록).
+        const logSql = sql;
 
         if (USE_SQL_ENV) {
           sql = DBManager.applyENV(sql);
@@ -818,7 +820,7 @@ export class DBManager {
           sql = DBManager.ensureLimitClause(sql, limit, dbClient.type);
         }
 
-        logger.debug(`RUN SQL : ${sql}`);
+        logger.debug(`RUN SQL : ${logSql}`);
         switch (dbClient.type) {
           case DB_TYPE.TRINO: {
             let rows: any[] | null = [];
