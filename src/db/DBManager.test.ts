@@ -76,4 +76,29 @@ describe('DBManager', () => {
       await expect(DBManager.runSQL('x', 'SHOW TABLES')).rejects.toThrow('Result set too large');
     });
   });
+
+  describe('applyENV policy (H-4)', () => {
+    afterEach(() => {
+      delete process.env.SQL_ENV_ALLOWLIST;
+      delete process.env.MY_DB_PASS;
+    });
+
+    test('ordinary variables still work', () => {
+      process.env.MY_DB_PASS = 'abc';
+      expect(DBManager.applyENV("SELECT '__EN_MY_DB_PASS__'")).toBe("SELECT 'abc'");
+    });
+
+    test('agent own secrets are blocked by default', () => {
+      for (const n of ['AWS_SECRET_ACCESS_KEY', 'SECRET_KEY', 'JWT_PRIVATE_KEY_PATH', 'TLS_KEY', 'AGENT_DB_PATH']) {
+        expect(() => DBManager.applyENV(`SELECT '__EN_${n}__'`)).toThrow('not allowed');
+      }
+    });
+
+    test('SQL_ENV_ALLOWLIST restricts to listed names/prefixes', () => {
+      process.env.SQL_ENV_ALLOWLIST = 'MY_DB_*, OTHER';
+      process.env.MY_DB_PASS = 'abc';
+      expect(DBManager.applyENV("SELECT '__EN_MY_DB_PASS__'")).toBe("SELECT 'abc'");
+      expect(() => DBManager.applyENV("SELECT '__EN_HOME__'")).toThrow('not allowed');
+    });
+  });
 });

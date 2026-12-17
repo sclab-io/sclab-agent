@@ -55,6 +55,14 @@ TUNNEL_KEEP_ALIVE_INTERVAL_MS=3600000
 #AWS_SECRET_KEY_ID=
 #AWS_SECRET_ACCESS_KEY=
 #REMOVE_KEYWORD_INJECTION_CHECK=1
+# SQL 의 '__EN_이름__' 으로 읽을 수 있는 환경변수 허용 목록(쉼표 구분, 끝에 * 는 접두사). 없으면 에이전트 자신의 설정(AWS_*, SECRET_KEY, JWT_*, TLS_*, AGENT_DB_*)만 막는다.
+#SQL_ENV_ALLOWLIST=MY_DB_*
+# SQL 의 '__AS_비밀ID::키__' 로 읽을 수 있는 AWS 비밀 ID 허용 목록
+#AWS_SECRET_ALLOWLIST=
+# /api 파라미터 검사(따옴표 밖 값은 글자·숫자·_.,:+- 만 허용). 예전 동작이 필요하면 0
+#API_PARAM_STRICT=0
+# DB·IOT 조회 응답의 비밀번호 마스킹을 끄고 예전처럼 평문으로 받으려면 1
+#EXPOSE_DB_SECRETS=1
 ~~~
 
 ### create JWT key

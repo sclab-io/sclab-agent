@@ -703,6 +703,27 @@ export class DBManager {
     }
   }
 
+  // 허용 목록 패턴 검사. 쉼표로 구분, 끝에 *가 있으면 접두사 일치.
+  static matchesList(list: string | undefined, name: string): boolean {
+    return (list || '')
+      .split(',')
+      .map(v => v.trim())
+      .filter(v => v.length > 0)
+      .some(v => (v.endsWith('*') ? name.startsWith(v.slice(0, -1)) : name === v));
+  }
+
+  /**
+   * SQL 에서 읽을 수 있는 환경변수 이름 검사.
+   * SQL_ENV_ALLOWLIST 가 있으면 거기에 있는 이름만 허용한다. 없으면 에이전트 자신의 설정(키·토큰·AWS 자격증명 등)만 막고 나머지는 허용한다.
+   */
+  static isEnvNameAllowed(name: string): boolean {
+    const allow = process.env.SQL_ENV_ALLOWLIST;
+    if (allow && allow.trim().length > 0) {
+      return DBManager.matchesList(allow, name);
+    }
+    return !/^(AWS_|SECRET_KEY$|JWT_|TLS_|AGENT_DB_|EXPOSE_)/i.test(name);
+  }
+
   static applyENV(sql: string): string {
     // __EN_VARIABLE NAME__ 를 환경변수로 치환
     // SQL에서 단일 인용부호로 구분된 부분으로 나눕니다.
@@ -712,6 +733,9 @@ export class DBManager {
       const segment = parts[i];
       if (segment.startsWith('__EN_') && segment.endsWith('__')) {
         const keyContent = segment.slice(5, segment.length - 2);
+        if (!DBManager.isEnvNameAllowed(keyContent)) {
+          throw new Error(`Environment variable is not allowed in SQL: ${keyContent}`);
+        }
         const value: string = process.env[keyContent];
         parts[i] = value;
       }
@@ -738,6 +762,10 @@ export class DBManager {
         } else {
           // "::"를 기준으로 분리하여 SecretManager에서 값을 가져옵니다.
           const [firstKey, secondKey] = keyContent.split('::');
+          // AWS_SECRET_ALLOWLIST 가 있으면 거기에 있는 비밀 ID(firstKey)만 읽을 수 있다.
+          if (process.env.AWS_SECRET_ALLOWLIST && !DBManager.matchesList(process.env.AWS_SECRET_ALLOWLIST, firstKey)) {
+            throw new Error(`Secret is not allowed in SQL: ${firstKey}`);
+          }
           value = await SecretManager.getKey(firstKey, secondKey);
           keyCache[keyContent] = value;
         }
