@@ -24,3 +24,6 @@ common.env
 /src
 agent.db
 .env
+node_modules
+.git
+.github

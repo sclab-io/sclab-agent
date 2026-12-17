@@ -4,6 +4,8 @@ services:
       context: ./
       dockerfile: Dockerfile
     restart: always
+    security_opt:
+      - no-new-privileges:true
     logging:
       driver: "json-file"
       options:

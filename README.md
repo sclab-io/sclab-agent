@@ -189,4 +189,7 @@ Response
 
 ## Run docker
 
+컨테이너는 root 로 시작하지만, 마운트한 키·인증서 파일을 `node` 사용자(uid 1000)가 읽을 수 있고 로그·토큰·DB 경로에 쓸 수 있으면 자동으로 `node` 사용자로 낮춰 실행한다.
+접근할 수 없으면 예전처럼 root 로 실행하고 경고를 출력한다(`chown -R 1000:1000 jwt cert logs` 로 소유자를 바꾸면 비root 로 실행된다). 항상 root 로 실행하려면 `RUN_AS_ROOT=1`.
+
 <https://hub.docker.com/r/sclabio/sclab-agent>
