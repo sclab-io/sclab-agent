@@ -40,6 +40,20 @@ AGENT_DB_PATH="agent.db"
 # 이 값을 잃어버리면 저장된 접속정보를 읽을 수 없으니 안전한 곳에 따로 보관할 것. 암호화를 끄려면 먼저 항목을 다시 등록해야 한다.
 #AGENT_DB_ENCRYPTION_KEY=
 
+# 접속을 받을 주소 제한(기본: 모든 주소). 리버스 프록시 뒤에서 쓰면 127.0.0.1 권장
+#LISTEN_HOST=127.0.0.1
+# 접속 주소 검사: 메타데이터(169.254.x.x) 주소는 기본 차단. 예전처럼 허용하려면 ALLOW_METADATA_HOSTS=1
+#ALLOW_METADATA_HOSTS=1
+# 사설망·루프백까지 차단하려면 BLOCK_PRIVATE_HOSTS=1, 허용할 호스트만 지정하려면 HOST_ALLOWLIST=db1.example.com,10.0.*
+#BLOCK_PRIVATE_HOSTS=1
+#HOST_ALLOWLIST=
+# 접근 로그에 쿼리스트링까지 남기려면 1
+#LOG_QUERY=1
+# /api 오류 응답에 DB 오류 상세를 포함하려면 1 (기본은 일반 메시지, 상세는 서버 로그에만)
+#API_DETAILED_ERRORS=1
+# 동시에 실행할 수 있는 DB 연결 테스트 수(기본 5, 0 이면 제한 없음)
+#CONNECTION_TEST_MAX=5
+
 # Use mybatis mapper
 USE_MYBATIS=1
 

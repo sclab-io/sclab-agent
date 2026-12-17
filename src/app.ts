@@ -260,10 +260,12 @@ export class App {
         {
           key: fs.readFileSync(TLS_KEY!),
           cert: fs.readFileSync(TLS_CERT!),
+          minVersion: 'TLSv1.2',
         },
         this.app,
       )
-      .listen(this.port);
+      // LISTEN_HOST(예: 127.0.0.1)를 주면 해당 주소에서만 접속을 받는다. 기본은 모든 인터페이스(예전과 동일).
+      .listen(this.port as number, process.env.LISTEN_HOST || undefined);
   }
 
   public error(res: Response, err: any, status: number = 401) {
