@@ -40,10 +40,12 @@ export class App {
   public static agentConfig: AgentConfig;
 
   public static registerAPI(api: API, namespace: string = 'api') {
+    // XML 속성값(namespace, id)에 들어가는 값은 속성을 벗어나지 못하도록 이스케이프한다. SQL 본문은 <if> 등 태그를 쓰므로 그대로 둔다.
+    const attr = (v: string) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const mapper = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="${namespace}">
-  <select id="${api.path}">
+<mapper namespace="${attr(namespace)}">
+  <select id="${attr(api.path)}">
       ${api.SQL}
   </select>
 </mapper>
