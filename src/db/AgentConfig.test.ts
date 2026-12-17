@@ -280,3 +280,37 @@ describe('AgentConfig CRUD operations', () => {
     await expect(agentConfig.getIOT('t1')).rejects.toEqual('Removed Data');
   });
 });
+
+describe('AgentConfig encryption at rest (H-5)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const fs = require('fs');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const os = require('os');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const path = require('path');
+  const open = (file: string) =>
+    new Promise<AgentConfig>((resolve, reject) => {
+      const c = new AgentConfig(file, (err?: any) => (err ? reject(err) : resolve(c)));
+    });
+  afterEach(() => delete process.env.AGENT_DB_ENCRYPTION_KEY);
+
+  test('plaintext rows keep working, get encrypted once a key is set, new rows are encrypted, file mode is 600', async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agentdb-')), 'agent.db');
+    const legacy = await open(file);
+    await legacy.insertDatabase({ name: 'a', type: 'mysql', options: { host: 'h', password: 'PLAIN-PW' } });
+    expect((legacy.db.prepare('SELECT options FROM DB').get() as any).options).toContain('PLAIN-PW');
+    legacy.db.close();
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+
+    process.env.AGENT_DB_ENCRYPTION_KEY = 'unit-test-key';
+    const c = await open(file);
+    expect((c.db.prepare('SELECT options FROM DB').get() as any).options).not.toContain('PLAIN-PW');
+    expect((await c.getDatabase('a')).options.password).toBe('PLAIN-PW');
+    await c.insertDatabase({ name: 'b', type: 'mysql', options: { host: 'h', password: 'PW-B' } });
+    expect(JSON.stringify(c.db.prepare('SELECT options FROM DB').all())).not.toContain('PW-B');
+    expect((await c.getDatabase('b')).options.password).toBe('PW-B');
+    await c.insertIOT({ topic: 't', name: 'a', SQL: 'S', interval: 1, broker: { host: 'h', clientId: 'c', id: 'i', password: 'MQ-PW' } });
+    expect(JSON.stringify(c.db.prepare('SELECT broker FROM IOT').all())).not.toContain('MQ-PW');
+    expect((await c.getIOT('t')).broker.password).toBe('MQ-PW');
+  });
+});

@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
+import fs from 'fs';
 import type { API, DB, HISTORY, IOT } from '../types';
+import { openField, sealField, isEncrypted } from '../util/crypto';
 
 export class AgentConfig {
   static parse(row: any): DB {
@@ -9,7 +11,7 @@ export class AgentConfig {
     return {
       name: row.name,
       type: row.type,
-      options: JSON.parse(row.options),
+      options: JSON.parse(openField(row.options)),
     };
   }
 
@@ -35,7 +37,7 @@ export class AgentConfig {
       name: row.name,
       SQL: row.SQL,
       interval: row.interval,
-      broker: JSON.parse(row.broker),
+      broker: JSON.parse(openField(row.broker)),
     };
   }
 
@@ -57,6 +59,14 @@ export class AgentConfig {
   public db: Database;
   constructor(dbPath: string, callback: (err?: any) => void) {
     this.db = new Database(dbPath);
+    // 접속정보가 들어 있는 파일이므로 소유자만 읽고 쓰게 한다.
+    try {
+      if (dbPath && dbPath !== ':memory:') {
+        fs.chmodSync(dbPath, 0o600);
+      }
+    } catch (e) {
+      // 권한을 바꿀 수 없는 환경(읽기 전용 볼륨 등)에서는 건너뛴다.
+    }
     this.setupTables()
       .then(() => callback())
       .catch(err => callback(err));
@@ -71,12 +81,12 @@ export class AgentConfig {
   }
 
   async insertDatabase(db: DB): Promise<void> {
-    await this.run(`INSERT INTO DB (name, type, options) VALUES (?, ?, ?)`, [db.name, db.type, JSON.stringify(db.options)]);
+    await this.run(`INSERT INTO DB (name, type, options) VALUES (?, ?, ?)`, [db.name, db.type, sealField(JSON.stringify(db.options))]);
   }
 
   async updateDatabase(db: DB): Promise<void> {
     try {
-      return await this.run(`UPDATE DB SET name = ?, options = ? WHERE name = ?`, [db.name, JSON.stringify(db.options), db.oldName!]);
+      return await this.run(`UPDATE DB SET name = ?, options = ? WHERE name = ?`, [db.name, sealField(JSON.stringify(db.options)), db.oldName!]);
     } catch (e) {
       throw new Error('Cannot change database name.');
     }
@@ -146,6 +156,24 @@ export class AgentConfig {
     `,
       [],
     );
+    await this.encryptExistingRows();
+  }
+
+  // AGENT_DB_ENCRYPTION_KEY 를 처음 설정했을 때 기존 평문 행을 암호화한다.
+  async encryptExistingRows(): Promise<void> {
+    if (!process.env.AGENT_DB_ENCRYPTION_KEY) {
+      return;
+    }
+    for (const row of this.db.prepare('SELECT name, options FROM DB').all() as any[]) {
+      if (!isEncrypted(row.options)) {
+        this.db.prepare('UPDATE DB SET options = ? WHERE name = ?').run(sealField(row.options), row.name);
+      }
+    }
+    for (const row of this.db.prepare('SELECT topic, broker FROM IOT').all() as any[]) {
+      if (!isEncrypted(row.broker)) {
+        this.db.prepare('UPDATE IOT SET broker = ? WHERE topic = ?').run(sealField(row.broker), row.topic);
+      }
+    }
   }
 
   async insertIOT(iot: IOT): Promise<void> {
@@ -154,7 +182,7 @@ export class AgentConfig {
       iot.name,
       iot.SQL,
       iot.interval,
-      JSON.stringify(iot.broker),
+      sealField(JSON.stringify(iot.broker)),
       iot.desc,
     ]);
     await this.insertHistory({
@@ -180,7 +208,7 @@ export class AgentConfig {
       WHERE
         topic = ?
       `,
-      [iot.topic, iot.name, iot.SQL, iot.interval, JSON.stringify(iot.broker), iot.desc, iot.oldTopic!],
+      [iot.topic, iot.name, iot.SQL, iot.interval, sealField(JSON.stringify(iot.broker)), iot.desc, iot.oldTopic!],
     );
 
     await this.insertHistory({

@@ -36,6 +36,9 @@ TLS_KEY=./cert/privkey.pem
 
 # Agent Managed DB Path
 AGENT_DB_PATH="agent.db"
+# 설정하면 agent.db 에 저장되는 접속정보(DB·SSH·MQTT 비밀번호 등)를 암호화한다. 기존 평문 항목은 시작할 때 자동으로 암호화된다.
+# 이 값을 잃어버리면 저장된 접속정보를 읽을 수 없으니 안전한 곳에 따로 보관할 것. 암호화를 끄려면 먼저 항목을 다시 등록해야 한다.
+#AGENT_DB_ENCRYPTION_KEY=
 
 # Use mybatis mapper
 USE_MYBATIS=1
