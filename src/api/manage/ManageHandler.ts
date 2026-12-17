@@ -9,6 +9,7 @@ import MybatisMapper from 'mybatis-mapper';
 import { USE_MYBATIS } from '../../config';
 import { Request } from 'express';
 import { replaceString } from '../../util/util';
+import { maskDB, maskIOT, restoreDBSecrets, restoreIOTSecrets } from '../../util/secrets';
 
 const dbOptionsSchema = z.object({
   host: z.string(),
@@ -303,7 +304,7 @@ export class ManageHandler extends CommonHandler {
   }
 
   static async dbList(): Promise<SCLABResponseData> {
-    const result = await App.agentConfig.getDBList();
+    const result = (await App.agentConfig.getDBList()).map(maskDB);
     return {
       status: 'ok',
       result,
@@ -367,6 +368,8 @@ export class ManageHandler extends CommonHandler {
   }
 
   static async dbConnectionTestWithDB(data: DB): Promise<SCLABResponseData> {
+    // 화면에서 마스크된 값을 그대로 보낸 경우 저장된 값을 사용한다.
+    restoreDBSecrets(data, await App.agentConfig.getDatabase(data.name).catch(() => undefined));
     data.name = data.name + new Date().getTime();
     try {
       const db = await App.agentConfig.getDatabase(data.name);
@@ -393,6 +396,7 @@ export class ManageHandler extends CommonHandler {
 
   static async dbUpdate(data: DB): Promise<SCLABResponseData> {
     dbUpdateSchema.parse(data);
+    restoreDBSecrets(data, await App.agentConfig.getDatabase(data.oldName!).catch(() => undefined));
     await App.agentConfig.updateDatabase(data);
     await DBManager.removeDB(data.oldName!);
     await DBManager.addDB(data);
@@ -404,7 +408,7 @@ export class ManageHandler extends CommonHandler {
 
   static async dbGet(dbName: string): Promise<SCLABResponseData> {
     singleStringSchema.parse(dbName);
-    const result = await App.agentConfig.getDatabase(dbName);
+    const result = maskDB(await App.agentConfig.getDatabase(dbName));
     return {
       status: 'ok',
       result,
@@ -485,6 +489,7 @@ export class ManageHandler extends CommonHandler {
 
   static async iotUpdate(data: IOT): Promise<SCLABResponseData> {
     iotUpdateSchema.parse(data);
+    restoreIOTSecrets(data, await App.agentConfig.getIOT(data.oldTopic!).catch(() => undefined));
     await IOTManager.remove(data.oldTopic);
     await App.agentConfig.updateIOT(data);
     await IOTManager.add(data);
@@ -506,7 +511,7 @@ export class ManageHandler extends CommonHandler {
 
   static async iotGet(topic: string): Promise<SCLABResponseData> {
     singleStringSchema.parse(topic);
-    const result = await App.agentConfig.getIOT(topic);
+    const result = maskIOT(await App.agentConfig.getIOT(topic));
     return {
       status: 'ok',
       result,
@@ -515,7 +520,7 @@ export class ManageHandler extends CommonHandler {
 
   static async iotList(name: string): Promise<SCLABResponseData> {
     singleStringSchema.parse(name);
-    const result = await App.agentConfig.getIOTList(name);
+    const result = (await App.agentConfig.getIOTList(name)).map(maskIOT);
     return {
       status: 'ok',
       result,
