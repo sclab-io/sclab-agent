@@ -183,14 +183,16 @@ export class App {
   }
 
   public generateJWTKey() {
+    // 인증 미들웨어는 키 읽기 성공 여부와 관계없이 항상 등록한다(fail-closed). 키가 없으면 모든 요청이 거부된다.
+    this.app.use(jwtMiddleware);
     try {
       const token = jwt.sign({ id: SECRET_KEY }, fs.readFileSync(JWT_PRIVATE_KEY_PATH!), {
         algorithm: 'RS256',
       });
       logger.info('Add authorization to Headers');
       logger.info(`authorization: ${token}`);
-      this.app.use(jwtMiddleware);
     } catch (e) {
+      logger.error('JWT private key could not be loaded. All requests will be rejected until the key is configured.');
       logger.error(e);
     }
   }

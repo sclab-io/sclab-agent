@@ -3,15 +3,23 @@ import jwt from 'jsonwebtoken';
 import fs from 'fs';
 import { JWT_PUBLIC_KEY_PATH, SECRET_KEY } from '../config';
 
-let pubKey: Buffer;
+let pubKey: Buffer | undefined;
 try {
   pubKey = fs.readFileSync(JWT_PUBLIC_KEY_PATH!);
 } catch (e) {
-  console.info('JWT_PUBLIC_KEY_PATH is not set');
-  console.info('JWT_PUBLIC_KEY_PATH : ' + JWT_PUBLIC_KEY_PATH);
+  console.error('JWT public key could not be loaded. All requests will be rejected.');
+  console.error('JWT_PUBLIC_KEY_PATH : ' + JWT_PUBLIC_KEY_PATH);
 }
 
 export const jwtMiddleware = (req: Request, res: Response, next: NextFunction) => {
+  if (!pubKey) {
+    // 공개키가 없으면 인증을 할 수 없으므로 모든 요청을 거부한다(fail-closed).
+    res.writeHead(503, {
+      'Content-Type': 'application/json',
+    });
+    res.end(JSON.stringify({ message: 'Authentication is not configured on this agent.' }));
+    return;
+  }
   if (req.headers && req.headers.authorization) {
     let key: string = req.headers.authorization;
     if (key.startsWith('JWT ')) {
