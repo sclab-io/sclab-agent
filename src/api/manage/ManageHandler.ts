@@ -8,6 +8,7 @@ import { IOTManager } from '../../iot/IOTManager';
 import MybatisMapper from 'mybatis-mapper';
 import { USE_MYBATIS } from '../../config';
 import { Request } from 'express';
+import { assertHostAllowed } from '../../util/hostGuard';
 import { replaceString } from '../../util/util';
 import { maskDB, maskIOT, restoreDBSecrets, restoreIOTSecrets } from '../../util/secrets';
 
@@ -124,6 +125,13 @@ const iotUpdateSchema = z.object({
   desc: z.optional(z.string()),
   oldTopic: z.string(),
 });
+function checkDBHosts(data: DB) {
+  assertHostAllowed(data.options?.host, 'host');
+  assertHostAllowed(data.options?.sshHost, 'sshHost');
+}
+function checkIOTHost(data: IOT) {
+  assertHostAllowed(data.broker?.host, 'broker.host');
+}
 export class ManageHandler extends CommonHandler {
   static async handle(req: Request): Promise<SCLABResponseData> {
     try {
@@ -359,6 +367,7 @@ export class ManageHandler extends CommonHandler {
 
   static async dbInsert(data: DB): Promise<SCLABResponseData> {
     dbInsertSchema.parse(data);
+    checkDBHosts(data);
     await App.agentConfig.insertDatabase(data);
     await DBManager.addDB(data);
     return {
@@ -397,6 +406,7 @@ export class ManageHandler extends CommonHandler {
 
   static async dbUpdate(data: DB): Promise<SCLABResponseData> {
     dbUpdateSchema.parse(data);
+    checkDBHosts(data);
     restoreDBSecrets(data, await App.agentConfig.getDatabase(data.oldName!).catch(() => undefined));
     await App.agentConfig.updateDatabase(data);
     await DBManager.removeDB(data.oldName!);
@@ -480,6 +490,7 @@ export class ManageHandler extends CommonHandler {
 
   static async iotInsert(data: IOT): Promise<SCLABResponseData> {
     iotInsertSchema.parse(data);
+    checkIOTHost(data);
     await App.agentConfig.insertIOT(data);
     await IOTManager.add(data);
     return {
@@ -490,6 +501,7 @@ export class ManageHandler extends CommonHandler {
 
   static async iotUpdate(data: IOT): Promise<SCLABResponseData> {
     iotUpdateSchema.parse(data);
+    checkIOTHost(data);
     restoreIOTSecrets(data, await App.agentConfig.getIOT(data.oldTopic!).catch(() => undefined));
     await IOTManager.remove(data.oldTopic);
     await App.agentConfig.updateIOT(data);
