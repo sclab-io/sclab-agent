@@ -86,3 +86,12 @@ describe('safe parameter substitution (H-3)', () => {
     expect(() => assertSafeMybatisParams('ORDER BY ${o.col}', { o: { col: 'x y' } })).toThrow(UnsafeParamError);
   });
 });
+
+describe('backslash handling per DB dialect (H-3)', () => {
+  test('rejected for backslash-escape dialects, allowed otherwise', () => {
+    expect(() => safeReplaceString("WHERE p = '#{x}'", { x: 'C:\\dir' }, true)).toThrow(UnsafeParamError);
+    expect(safeReplaceString("WHERE p = '#{x}'", { x: 'C:\\dir' }, false)).toBe("WHERE p = 'C:\\dir'");
+    expect(() => assertSafeMybatisParams("WHERE p = '${x}'", { x: 'C:\\dir' }, true)).toThrow(UnsafeParamError);
+    expect(() => assertSafeMybatisParams("WHERE p = '${x}'", { x: 'C:\\dir' }, false)).not.toThrow();
+  });
+});

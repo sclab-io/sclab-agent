@@ -71,7 +71,7 @@ export const isStrictParams = (): boolean => process.env.API_PARAM_STRICT !== '0
  * - 따옴표 안: 같은 따옴표는 두 번 써서 이스케이프(escapeQuote=false 이면 거부), 역슬래시가 있으면 거부
  * - 따옴표 밖: 안전한 문자만 허용, 아니면 거부
  */
-const checkPlaceholder = (sql: string, offset: number, key: string, raw: any, escapeQuote: boolean): string => {
+const checkPlaceholder = (sql: string, offset: number, key: string, raw: any, escapeQuote: boolean, backslashEscapes: boolean): string => {
   const value = String(raw);
   const q = quoteContextAt(sql, offset);
   if (q === null) {
@@ -80,19 +80,22 @@ const checkPlaceholder = (sql: string, offset: number, key: string, raw: any, es
     }
     return value;
   }
-  if (value.includes('\\') || (!escapeQuote && value.includes(q))) {
+  if ((backslashEscapes && value.includes('\\')) || (!escapeQuote && value.includes(q))) {
     throw new UnsafeParamError(key);
   }
   return value.split(q).join(q + q);
 };
 
+// backslashEscapes: 해당 DB 가 문자열 안의 역슬래시를 이스케이프 문자로 쓰면 true(MySQL 등). 아니면 역슬래시는 일반 문자.
 // mybatis 를 쓰지 않을 때: `#{}`, `${}` 모두 문자열로 치환하므로 자리에 맞게 검사·이스케이프해서 치환한다.
-export const safeReplaceString = (sql: string, map: { [key: string]: any }): string => {
-  return sql.replace(/[#$]{(\w+)}/g, (_match: string, key: string, offset: number) => checkPlaceholder(sql, offset, key, map[key], true));
+export const safeReplaceString = (sql: string, map: { [key: string]: any }, backslashEscapes = true): string => {
+  return sql.replace(/[#$]{(\w+)}/g, (_match: string, key: string, offset: number) =>
+    checkPlaceholder(sql, offset, key, map[key], true, backslashEscapes),
+  );
 };
 
 // mybatis 를 쓸 때: `#{}` 는 mybatis 가 이스케이프하고 `${}` 는 원문 치환이므로 `${}` 값만 검사한다(값은 바꾸지 않는다).
-export const assertSafeMybatisParams = (sql: string, map: { [key: string]: any }): void => {
+export const assertSafeMybatisParams = (sql: string, map: { [key: string]: any }, backslashEscapes = true): void => {
   const regex = /\${([\w.]+)}/g;
   let m: RegExpExecArray | null;
   while ((m = regex.exec(sql)) !== null) {
@@ -103,7 +106,7 @@ export const assertSafeMybatisParams = (sql: string, map: { [key: string]: any }
     if (v === undefined || v === null) {
       continue;
     }
-    checkPlaceholder(sql, m.index, m[1], v, false);
+    checkPlaceholder(sql, m.index, m[1], v, false, backslashEscapes);
   }
 };
 

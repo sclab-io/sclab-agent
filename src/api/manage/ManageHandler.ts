@@ -369,7 +369,8 @@ export class ManageHandler extends CommonHandler {
 
   static async dbConnectionTestWithDB(data: DB): Promise<SCLABResponseData> {
     // 화면에서 마스크된 값을 그대로 보낸 경우 저장된 값을 사용한다.
-    restoreDBSecrets(data, await App.agentConfig.getDatabase(data.name).catch(() => undefined));
+    // 수정 중 이름을 바꾼 경우 Studio 는 oldName 을 함께 보낸다.
+    restoreDBSecrets(data, await App.agentConfig.getDatabase(data.oldName || data.name).catch(() => undefined));
     data.name = data.name + new Date().getTime();
     try {
       const db = await App.agentConfig.getDatabase(data.name);
