@@ -3,6 +3,9 @@ import figlet from 'figlet';
 import {
   AGENT_DB_PATH,
   JWT_PRIVATE_KEY_PATH,
+  JWT_EXPIRES_IN,
+  JWT_TOKEN_PATH,
+  LOG_TOKEN,
   LD_LIBRARY_PATH,
   LOG_DIR,
   NODE_ENV,
@@ -25,6 +28,7 @@ import oracledb from 'oracledb';
 import express, { Request, Response } from 'express';
 import https from 'https';
 import fs from 'fs';
+import path from 'path';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import hpp from 'hpp';
@@ -187,12 +191,36 @@ export class App {
   public generateJWTKey() {
     // 인증 미들웨어는 키 읽기 성공 여부와 관계없이 항상 등록한다(fail-closed). 키가 없으면 모든 요청이 거부된다.
     this.app.use(jwtMiddleware);
+    if (!SECRET_KEY) {
+      logger.warn('SECRET_KEY is not set. Setting SECRET_KEY is strongly recommended.');
+    }
     try {
-      const token = jwt.sign({ id: SECRET_KEY }, fs.readFileSync(JWT_PRIVATE_KEY_PATH!), {
-        algorithm: 'RS256',
-      });
-      logger.info('Add authorization to Headers');
-      logger.info(`authorization: ${token}`);
+      const privateKey = fs.readFileSync(JWT_PRIVATE_KEY_PATH!);
+      // 기존 토큰(만료·scope 없음)은 계속 유효하다. JWT_EXPIRES_IN(예: 30d)을 주면 새로 발급하는 토큰에만 만료가 붙는다.
+      const signOptions: jwt.SignOptions = { algorithm: 'RS256' };
+      if (JWT_EXPIRES_IN) {
+        signOptions.expiresIn = JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'];
+      }
+      const adminToken = jwt.sign({ id: SECRET_KEY }, privateKey, signOptions);
+      // 데이터 조회(/api/*)만 가능한 토큰
+      const apiToken = jwt.sign({ id: SECRET_KEY, scope: 'api' }, privateKey, signOptions);
+
+      // 토큰은 로그에 남기지 않고 파일(권한 600)로 저장한다. 이전 방식(로그 출력)이 필요하면 LOG_TOKEN=1.
+      const tokenPath = JWT_TOKEN_PATH || path.join(path.dirname(JWT_PRIVATE_KEY_PATH!), 'token.txt');
+      try {
+        fs.writeFileSync(tokenPath, adminToken + '\n', { mode: 0o600 });
+        fs.chmodSync(tokenPath, 0o600);
+        const apiTokenPath = tokenPath.replace(/(\.[^./\\]*)?$/, m => `-api${m}`);
+        fs.writeFileSync(apiTokenPath, apiToken + '\n', { mode: 0o600 });
+        fs.chmodSync(apiTokenPath, 0o600);
+        logger.info(`Authorization token files written: ${tokenPath}, ${apiTokenPath}`);
+      } catch (e) {
+        logger.warn(`Could not write token file (${tokenPath}). Set JWT_TOKEN_PATH or LOG_TOKEN=1.`);
+      }
+      if (LOG_TOKEN === '1') {
+        logger.info('Add authorization to Headers');
+        logger.info(`authorization: ${adminToken}`);
+      }
     } catch (e) {
       logger.error('JWT private key could not be loaded. All requests will be rejected until the key is configured.');
       logger.error(e);

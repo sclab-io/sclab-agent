@@ -23,6 +23,12 @@ LOG_LEVEL=debug
 SECRET_KEY=sclab-agent-key
 JWT_PRIVATE_KEY_PATH=./jwt/jwtRS256.key
 JWT_PUBLIC_KEY_PATH=./jwt/jwtRS256.key.pub
+# 시작할 때 발급한 토큰은 로그가 아니라 파일(기본: 개인키와 같은 폴더의 token.txt, 데이터 조회 전용은 token-api.txt)에 저장된다.
+#JWT_TOKEN_PATH=./jwt/token.txt
+# 새로 발급하는 토큰에 만료를 붙이려면 지정(예: 30d). 이미 발급한 토큰에는 영향 없음.
+#JWT_EXPIRES_IN=30d
+# 예전처럼 토큰을 로그에도 출력하려면 1 (권장하지 않음)
+#LOG_TOKEN=1
 
 # SSL
 TLS_CERT=./cert/cert.pem
@@ -161,7 +167,7 @@ npx pm2 stop 0
 ~~~bash
 # You have to use -k option for avoid self signed certificate problem.
 # You can replace your certificate files from CA.
-curl https://localhost:7890/ -k -H 'authorization: your key from console log'
+curl https://localhost:7890/ -k -H 'authorization: <token from jwt/token.txt>'
 ~~~
 
 Response

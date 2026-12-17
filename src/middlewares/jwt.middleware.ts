@@ -25,16 +25,22 @@ export const jwtMiddleware = (req: Request, res: Response, next: NextFunction) =
     if (key.startsWith('JWT ')) {
       key = key.replace('JWT ', '');
     }
-    jwt.verify(key, pubKey, function (err, decode: any) {
-      if (err !== null || (decode && decode.id !== SECRET_KEY)) {
-        res.writeHead(500, {
+    jwt.verify(key, pubKey, { algorithms: ['RS256'] }, function (err, decode: any) {
+      if (err !== null || !decode || decode.id !== SECRET_KEY) {
+        res.writeHead(401, {
           'Content-Type': 'application/json',
         });
         res.end(
           JSON.stringify({
-            message: 'The JWT token value is malformed. Please check the JWT token value and verify the key in the log.',
+            message: 'The JWT token value is malformed. Please check the JWT token value.',
           }),
         );
+      } else if (decode.scope === 'api' && !req.path.startsWith('/api')) {
+        // scope 가 api 인 토큰은 데이터 조회 경로만 쓸 수 있다. scope 없는 기존 토큰은 종전과 같이 전체 권한.
+        res.writeHead(403, {
+          'Content-Type': 'application/json',
+        });
+        res.end(JSON.stringify({ message: 'This token is not allowed for this path.' }));
       } else {
         next();
       }
