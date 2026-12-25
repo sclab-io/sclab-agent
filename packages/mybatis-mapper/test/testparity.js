@@ -4,17 +4,23 @@
 var assert = require('assert');
 var reference = require('./reference');
 var current = require('../');
+var safe = require('../lib/safeExpression');
 
 var FIXED_NOW = Date.UTC(2026, 11, 25, 1, 2, 3);
 var realNow = Date.now;
 
+// 가장 최근 run 이 막힘 표식이 붙은 오류로 끝났는지(결과 비교에는 쓰지 않는다)
+var lastBlocked = false;
 var seq = 0;
 function run(m, inner, params) {
   var ns = 'ns' + (seq++);
   try {
     m.createMapper(['<?xml version="1.0"?><mapper namespace="' + ns + '"><select id="s">' + inner + '</select></mapper>']);
-    return { ok: m.getStatement(ns, 's', structuredClone(params)) };
+    var ok = m.getStatement(ns, 's', structuredClone(params));
+    lastBlocked = false;
+    return { ok: ok };
   } catch (e) {
+    lastBlocked = safe.isBlockedError(e);
     return { err: e.message, name: e.name };
   }
 }
@@ -344,6 +350,25 @@ var HARMLESS = [
   ];
 var BYPASS = [
   "process.env.DEMO_SECRET",
+  "new Set([1]).constructor",
+  "new Map().get.constructor",
+  "new Set([1]).has.constructor('return process')()",
+  "name[[...new Set(['constructor'])][0]]",
+  "name[[...new Set(['constructor'])][0]][[...new Set(['constructor'])][0]]('return process')()",
+  "Array.constructor",
+  "BigInt.constructor",
+  "Object.constructor",
+  "new Map([['a', x => x]]).get('a').constructor",
+  "new Map([['a', x => x]]).get('a')",
+  "[...new Set(['constructor'])].map(k => name[k])",
+  "Object.assign({}, {['__proto__']: {a: 1}}).constructor",
+  "Object.assign([], {['__proto__']: {polluted: 1}}).polluted",
+  "Array(3).constructor",
+  "new Array(3).map.constructor",
+  "Object(name).constructor",
+  "new String('a').constructor",
+  "[1].keys().constructor",
+  "BigInt.asIntN.constructor",
   "process.env",
   "process",
   "process.version",
@@ -483,10 +508,20 @@ function classify(a, b, src) {
   if (a.err && b.err && a.name === b.name) return 'msg';
   return 'diff';
 }
-function compare(t, params, diffs) {
+function compare(t, params, diffs, pathExpr) {
   var a = run(reference, t, params);
   var b = run(current, t, params);
   var c = classify(a, b, t);
+  // 예전엔 값이 나왔는데 새 계산기가 오류면 그 오류에는 막힘 표식이 있어야 한다(경고 로그가 남도록).
+  if (c !== 'same' && c !== 'diff' && a.ok !== undefined && b.err !== undefined) {
+    var flagged = lastBlocked;
+    if (pathExpr !== undefined) {
+      // 이 경로의 오류는 한 겹 감싸져 원인이 가려지므로 식을 직접 계산해서 본다
+      flagged = false;
+      try { safe.evaluateExpression('param.' + pathExpr, structuredClone(params), { strict: false }); } catch (e) { flagged = safe.isBlockedError(e); }
+    }
+    if (!flagged) c = 'diff';
+  }
   tally[c]++;
   if (c === 'diff') diffs.push(t + ' | ' + JSON.stringify(params).slice(0, 60) + '\n  eval=' + JSON.stringify(a) + '\n  new =' + JSON.stringify(b));
 }
@@ -534,7 +569,7 @@ describe('eval 제거 전/후 결과 동일성', function () {
     var diffs = [];
     paths.forEach(function (p) {
       PARAM_SETS.forEach(function (ps) {
-        ['#{' + p + '}', '${' + p + '}', '<foreach collection="' + p + '" item="it" open="(" separator="," close=")">#{it}</foreach>'].forEach(function (t) { compare(t, ps, diffs); });
+        ['#{' + p + '}', '${' + p + '}', '<foreach collection="' + p + '" item="it" open="(" separator="," close=")">#{it}</foreach>'].forEach(function (t) { compare(t, ps, diffs, p); });
       });
     });
     assert.strictEqual(diffs.length, 0, diffs.slice(0, 8).join('\n'));

@@ -1,39 +1,6 @@
 // 이 파일은 diatom 저장소 src/ai-service/src/utils/safeExpression.ts 를 CommonJS 로 옮긴 것이다(내용 동일).
 // 한쪽을 고치면 다른 쪽도 같이 고칠 것. 이 저장소에서는 느슨한(non-strict) 모드로 부른다.
 "use strict";
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BlockedExpressionError = exports.MAX_NESTING_DEPTH = exports.MAX_EXPRESSION_LENGTH = void 0;
 exports.isBlockedError = isBlockedError;
@@ -61,7 +28,7 @@ exports.createBlockedWarner = createBlockedWarner;
  *
  * 함수 값은 바깥으로 나오지 않는다. 화살표 함수·함수 식은 표에 있는 메서드(map·filter·replace 등)의 인자로만 쓸 수 있다.
  */
-const acorn = __importStar(require("acorn"));
+const acorn = require("acorn");
 /** 식 최대 길이(글자). 정상 조건식은 수십~수백 자다. */
 exports.MAX_EXPRESSION_LENGTH = 10000;
 /** 괄호·대괄호·중괄호 최대 중첩 깊이 */
@@ -76,6 +43,8 @@ const MAX_STRING_LENGTH = 10000000;
 const MAX_ARRAY_LENGTH = 1000000;
 /** repeat/padStart/padEnd 가 만들 수 있는 최대 길이 */
 const MAX_PAD_LENGTH = 1000000;
+/** BigInt 연산 결과의 최대 비트 수 */
+const BIGINT_MAX_BITS = 1000000n;
 /** 파싱 결과 캐시 최대 개수(메모리 한도) */
 const MAX_CACHE_ENTRIES = 500;
 /** 허락하지 않은 구문·속성·메서드를 썼을 때 */
@@ -89,6 +58,13 @@ class BlockedExpressionError extends Error {
 exports.BlockedExpressionError = BlockedExpressionError;
 /** 서버 값에 닿는 이름을 썼을 때. JS 에서 정의되지 않은 이름을 쓴 것과 같은 ReferenceError 다(blocked 표식만 더한다). */
 class BlockedReferenceError extends ReferenceError {
+    constructor() {
+        super(...arguments);
+        this.blocked = true;
+    }
+}
+/** 크기 한도를 넘었을 때. RangeError 와 같은 종류에 blocked 표식을 더한다. */
+class BlockedRangeError extends RangeError {
     constructor() {
         super(...arguments);
         this.blocked = true;
@@ -161,7 +137,14 @@ const BIGINT_METHODS = names("toString valueOf toLocaleString");
 const ARRAY_METHODS = names(`
   at concat copyWithin every fill filter find findIndex findLast findLastIndex flat flatMap forEach includes indexOf join
   lastIndexOf map pop push reduce reduceRight reverse shift slice some sort splice toLocaleString toReversed toSorted
-  toSpliced toString unshift with valueOf
+  toSpliced toString unshift with valueOf keys values entries
+`);
+const SET_METHODS = names(`
+  add clear delete entries forEach has keys values toString valueOf toLocaleString union intersection difference
+  symmetricDifference isSubsetOf isSupersetOf isDisjointFrom
+`);
+const MAP_METHODS = names(`
+  clear delete entries forEach get has keys set values toString valueOf toLocaleString
 `);
 const DATE_METHODS = names(`
   getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate
@@ -185,6 +168,18 @@ const GLOBAL_FUNCTIONS = {
     decodeURIComponent: (...a) => decodeURIComponent(...a),
     encodeURI: (...a) => encodeURI(...a),
     decodeURI: (...a) => decodeURI(...a),
+    escape: (...a) => escape(...a),
+    unescape: (...a) => unescape(...a),
+    btoa: (...a) => btoa(...a),
+    atob: (...a) => atob(...a),
+    BigInt: (...a) => BigInt(...a),
+    Object: (...a) => Object(a[0]),
+    Array: (...a) => {
+        if (a.length === 1 && typeof a[0] === "number" && a[0] > MAX_ARRAY_LENGTH) {
+            throw new BlockedRangeError("Invalid array length");
+        }
+        return Array(...a);
+    },
     // 생성자 이름으로 그냥 부르는 경우(new 없이)
     Date: (...a) => Date(...a),
     RegExp: (...a) => RegExp(...a),
@@ -198,7 +193,7 @@ const NAMESPACE_FUNCTIONS = {
     Number: names("isInteger isSafeInteger isNaN isFinite parseInt parseFloat"),
     Date: names("now parse UTC"),
     JSON: names("parse stringify"),
-    Object: names("keys values entries hasOwn fromEntries"),
+    Object: names("keys values entries hasOwn fromEntries is assign"),
     Array: names("isArray from of"),
     String: names("fromCharCode fromCodePoint"),
 };
@@ -245,8 +240,15 @@ const GLOBAL_TYPEOF = {
     decodeURIComponent: "function",
     encodeURI: "function",
     decodeURI: "function",
+    escape: "function",
+    unescape: "function",
+    btoa: "function",
+    atob: "function",
+    BigInt: "function",
+    Set: "function",
+    Map: "function",
 };
-const INSTANCEOF_NAMES = names("Array Date RegExp Object String Number Boolean");
+const INSTANCEOF_NAMES = names("Array Date RegExp Object String Number Boolean Set Map");
 function isInstanceOf(value, ctor) {
     switch (ctor) {
         case "Array":
@@ -263,6 +265,10 @@ function isInstanceOf(value, ctor) {
             return value instanceof Number;
         case "Boolean":
             return value instanceof Boolean;
+        case "Set":
+            return value instanceof Set;
+        case "Map":
+            return value instanceof Map;
         default:
             throw new TypeError("Right hand side of instanceof is not callable");
     }
@@ -340,11 +346,15 @@ function describe(value) {
 function checkSize(value) {
     if (typeof value === "string") {
         if (value.length > MAX_STRING_LENGTH) {
-            throw new RangeError("Invalid string length");
+            throw new BlockedRangeError("Invalid string length");
         }
     }
     else if (Array.isArray(value) && value.length > MAX_ARRAY_LENGTH) {
-        throw new RangeError("Invalid array length");
+        throw new BlockedRangeError("Invalid array length");
+    }
+    else if ((value instanceof Set || value instanceof Map) &&
+        value.size > MAX_ARRAY_LENGTH) {
+        throw new BlockedRangeError("Invalid array length");
     }
     return value;
 }
@@ -385,6 +395,21 @@ function methodTable(obj) {
                 return { proto: RegExp.prototype, allowed: REGEXP_METHODS };
             }
             const p = Object.getPrototypeOf(obj);
+            if (p === Set.prototype) {
+                return { proto: Set.prototype, allowed: SET_METHODS };
+            }
+            if (p === Map.prototype) {
+                return { proto: Map.prototype, allowed: MAP_METHODS };
+            }
+            if (p === String.prototype) {
+                return { proto: String.prototype, allowed: STRING_METHODS };
+            }
+            if (p === Number.prototype) {
+                return { proto: Number.prototype, allowed: NUMBER_METHODS };
+            }
+            if (p === Boolean.prototype) {
+                return { proto: Boolean.prototype, allowed: BOOLEAN_METHODS };
+            }
             if (p === Object.prototype || p === null) {
                 return { proto: Object.prototype, allowed: OBJECT_METHODS };
             }
@@ -399,20 +424,20 @@ function checkCallSize(obj, key, args) {
     if (typeof obj === "string") {
         if (key === "repeat") {
             const count = Number(args[0]);
-            if (!(count * obj.length <= MAX_PAD_LENGTH)) {
-                throw new RangeError("Invalid count value");
+            if (count * obj.length > MAX_PAD_LENGTH) {
+                throw new BlockedRangeError("Invalid count value");
             }
         }
         else if (key === "padStart" || key === "padEnd") {
-            if (!(Number(args[0]) <= MAX_PAD_LENGTH)) {
-                throw new RangeError("Invalid string length");
+            if (Number(args[0]) > MAX_PAD_LENGTH) {
+                throw new BlockedRangeError("Invalid string length");
             }
         }
         else if ((key === "replace" || key === "replaceAll") &&
             typeof args[1] === "string") {
             // 바꿀 글자가 길면 결과가 (글자 수 + 1) x 바꿀 글자 길이까지 커질 수 있다
             if (obj.length + (obj.length + 1) * args[1].length > MAX_STRING_LENGTH) {
-                throw new RangeError("Invalid string length");
+                throw new BlockedRangeError("Invalid string length");
             }
         }
     }
@@ -423,7 +448,7 @@ function checkCallSize(obj, key, args) {
             if (typeof item === "string")
                 total += item.length;
             if (total > MAX_STRING_LENGTH) {
-                throw new RangeError("Invalid string length");
+                throw new BlockedRangeError("Invalid string length");
             }
         }
     }
@@ -436,6 +461,17 @@ function callMethod(obj, rawKey, args) {
     const info = typeof obj === "object" ? globalRefInfo.get(obj) : undefined;
     if (info && (key === "toString" || key === "valueOf")) {
         return key === "toString" ? info.text : obj;
+    }
+    if (info) {
+        // BigInt.asIntN 처럼 실제 전역에 있지만 표에 없는 메서드는 막고 로그를 남긴다
+        const real = info.name
+            .split(".")
+            .reduce((o, k) => (o === undefined || o === null ? o : o[k]), globalThis);
+        if (typeof key === "string" &&
+            (BLOCKED_KEYS.has(key) || (real != null && key in Object(real)))) {
+            throw new BlockedExpressionError(`method "${info.name}.${key}" is not allowed`);
+        }
+        throw new TypeError(`${String(key)} is not a function`);
     }
     const table = methodTable(obj);
     if (!table || typeof key !== "string" || !table.allowed.has(key)) {
@@ -468,9 +504,12 @@ function callNamespace(ns, rawKey, args) {
             const src = args[0];
             if (src !== null &&
                 typeof src === "object" &&
-                !(Number(src.length) <= MAX_ARRAY_LENGTH)) {
-                throw new RangeError("Invalid array length");
+                Number(src.length) > MAX_ARRAY_LENGTH) {
+                throw new BlockedRangeError("Invalid array length");
             }
+        }
+        if (ns === "Object" && key === "assign") {
+            return checkSize(objectAssign(args));
         }
         const target = namespaceObject(ns);
         return checkSize(Reflect.apply(target[key], target, args));
@@ -485,6 +524,23 @@ function callNamespace(ns, rawKey, args) {
         throw new BlockedExpressionError(`method "${ns}.${key}" is not allowed`);
     }
     throw new TypeError(`${ns}.${String(key)} is not a function`);
+}
+/** Object.assign. `__proto__` 같은 키가 대상의 프로토타입을 바꾸지 않게 속성 정의로 넣는다. */
+function objectAssign(args) {
+    if (args[0] === null || args[0] === undefined) {
+        throw new TypeError("Cannot convert undefined or null to object");
+    }
+    const target = Object(args[0]);
+    for (let i = 1; i < args.length; i++) {
+        const src = args[i];
+        if (src === null || src === undefined)
+            continue;
+        const from = Object(src);
+        for (const k of Object.keys(from)) {
+            defineData(target, k, from[k]);
+        }
+    }
+    return target;
 }
 function isNamespaceName(name) {
     return Object.prototype.hasOwnProperty.call(NAMESPACE_FUNCTIONS, name);
@@ -505,6 +561,12 @@ function evalBinary(op, l, r) {
         case "%":
             return a % b;
         case "**":
+            if (typeof a === "bigint" && typeof b === "bigint") {
+                // 아주 큰 BigInt 거듭제곱이 메모리를 쓸어 담지 않게 한다
+                if (b > 0n && BigInt(a.toString(2).length) * b > BIGINT_MAX_BITS) {
+                    throw new BlockedRangeError("Maximum BigInt size exceeded");
+                }
+            }
             return a ** b;
         case "==":
             return a == b;
@@ -529,6 +591,11 @@ function evalBinary(op, l, r) {
         case "^":
             return a ^ b;
         case "<<":
+            if (typeof a === "bigint" &&
+                typeof b === "bigint" &&
+                b > BIGINT_MAX_BITS) {
+                throw new BlockedRangeError("Maximum BigInt size exceeded");
+            }
             return a << b;
         case ">>":
             return a >> b;
@@ -577,8 +644,14 @@ function resolveIdentifier(name, ctx, scope) {
             if (Object.prototype.hasOwnProperty.call(GLOBAL_FUNCTIONS, name) ||
                 isNamespaceName(name) ||
                 name === "Boolean" ||
-                name === "RegExp") {
+                name === "RegExp" ||
+                name === "Set" ||
+                name === "Map") {
                 return globalRef(name);
+            }
+            // 서버의 JS 에 실제로 있는 이름이지만 지원 표에 없는 것(Intl, URL, performance 등)은 막고 로그를 남긴다
+            if (name in globalThis) {
+                throw new BlockedReferenceError(`${name} is not defined`);
             }
             // JS 에서 정의되지 않은 이름을 쓴 것과 같은 오류
             throw new ReferenceError(`${name} is not defined`);
@@ -591,18 +664,69 @@ function isKnownIdentifier(name, scope) {
         name === "NaN" ||
         name === "Infinity");
 }
+// 매개변수로 허락하는 모양: 이름, 기본값(`x = 0`), 단순한 배열·객체 구조 분해
+function checkPattern(p) {
+    switch (p.type) {
+        case "Identifier":
+            return;
+        case "AssignmentPattern":
+            checkPattern(p.left);
+            return;
+        case "ArrayPattern":
+            for (const el of p.elements)
+                if (el)
+                    checkPattern(el);
+            return;
+        case "ObjectPattern":
+            for (const prop of p.properties) {
+                if (prop.type !== "Property" || prop.computed) {
+                    throw new BlockedExpressionError("function parameter pattern is not allowed");
+                }
+                checkPattern(prop.value);
+            }
+            return;
+        default:
+            throw new BlockedExpressionError("function parameter pattern is not allowed");
+    }
+}
+function bindPattern(p, value, ctx, scope, depth) {
+    switch (p.type) {
+        case "Identifier":
+            scope.vars.set(p.name, value);
+            return;
+        case "AssignmentPattern":
+            bindPattern(p.left, value === undefined ? evalNode(p.right, ctx, scope, depth + 1) : value, ctx, scope, depth + 1);
+            return;
+        case "ArrayPattern": {
+            const items = iterableToArray(value);
+            p.elements.forEach((el, i) => {
+                if (el)
+                    bindPattern(el, items[i], ctx, scope, depth + 1);
+            });
+            return;
+        }
+        case "ObjectPattern":
+            if (value === null || value === undefined) {
+                throw new TypeError(`Cannot destructure '${String(value)}'`);
+            }
+            for (const prop of p.properties) {
+                const key = prop.key.type === "Identifier"
+                    ? prop.key.name
+                    : prop.key.value;
+                bindPattern(prop.value, getMember(value, key), ctx, scope, depth + 1);
+            }
+            return;
+        default:
+            throw new BlockedExpressionError("function parameter pattern is not allowed");
+    }
+}
 // 화살표 함수·함수 식을 계산기가 만든 함수로 감싼다. 표에 있는 메서드의 인자로만 건넨다.
 function makeClosure(node, ctx, scope, depth) {
     if (node.async || node.generator) {
         throw new BlockedExpressionError("async/generator function is not allowed");
     }
-    const paramNames = [];
-    for (const p of node.params) {
-        if (p.type !== "Identifier") {
-            throw new BlockedExpressionError("function parameter pattern is not allowed");
-        }
-        paramNames.push(p.name);
-    }
+    for (const p of node.params)
+        checkPattern(p);
     let bodyExpr = null;
     if (node.body.type === "BlockStatement") {
         const stmts = node.body.body;
@@ -618,10 +742,11 @@ function makeClosure(node, ctx, scope, depth) {
     }
     return (...args) => {
         const vars = new Map();
-        paramNames.forEach((n, i) => vars.set(n, args[i]));
+        const inner = { vars, parent: scope };
+        node.params.forEach((p, i) => bindPattern(p, args[i], ctx, inner, depth + 1));
         if (!bodyExpr)
             return undefined;
-        return evalNode(bodyExpr, ctx, { vars, parent: scope }, depth + 1);
+        return evalNode(bodyExpr, ctx, inner, depth + 1);
     };
 }
 // 메서드·전역 함수의 인자: 함수 식, 전역 함수 이름, 묶음의 함수(Math.abs 등)를 함수 값으로 건넬 수 있다.
@@ -658,11 +783,19 @@ function notCallable(value, label) {
     }
     throw new TypeError(`${label} is not a function`);
 }
+/** `new Set()`·`new Map()` 의 인자: 없거나 null 이면 빈 목록 */
+function iterableOrEmpty(value) {
+    return value === undefined || value === null ? [] : iterableToArray(value);
+}
+const NEW_ALLOWED = names("Date RegExp Set Map Array String Number Boolean");
 function iterableToArray(value) {
     if (Array.isArray(value))
         return value;
     if (typeof value === "string")
         return Array.from(value);
+    if (value instanceof Set || value instanceof Map) {
+        return Array.from(value);
+    }
     if (typeof value === "object" &&
         value !== null &&
         /^\[object (Array|String|RegExp String|Map|Set) Iterator\]$/.test(Object.prototype.toString.call(value))) {
@@ -678,7 +811,7 @@ function evalArgs(list, ctx, scope, depth) {
                 args.push(v);
             }
             if (args.length > MAX_ARRAY_LENGTH) {
-                throw new RangeError("Invalid array length");
+                throw new BlockedRangeError("Invalid array length");
             }
         }
         else {
@@ -739,7 +872,7 @@ function evalNode(node, ctx, scope, depth) {
                     arr.push(evalNode(el, ctx, scope, d));
                 }
                 if (arr.length > MAX_ARRAY_LENGTH) {
-                    throw new RangeError("Invalid array length");
+                    throw new BlockedRangeError("Invalid array length");
                 }
             }
             return arr;
@@ -950,19 +1083,35 @@ function evalNode(node, ctx, scope, depth) {
             return callMethod(obj, key, evalArgs(node.arguments, ctx, scope, d));
         }
         case "NewExpression": {
-            if (node.callee.type !== "Identifier" ||
-                lookupScope(scope, node.callee.name).found ||
-                (node.callee.name !== "Date" && node.callee.name !== "RegExp")) {
+            const callee = node.callee;
+            if (callee.type !== "Identifier" ||
+                lookupScope(scope, callee.name).found ||
+                !NEW_ALLOWED.has(callee.name)) {
                 // 정의되지 않은 이름이면 ReferenceError 와 같게
-                if (node.callee.type === "Identifier") {
-                    resolveIdentifier(node.callee.name, ctx, scope);
+                if (callee.type === "Identifier") {
+                    resolveIdentifier(callee.name, ctx, scope);
                 }
-                throw new BlockedExpressionError("new is only allowed for Date and RegExp");
+                throw new BlockedExpressionError("new is only allowed for Date, RegExp, Set, Map, Array, String, Number and Boolean");
             }
             const args = evalArgs(node.arguments, ctx, scope, d);
-            return node.callee.name === "Date"
-                ? new Date(...args)
-                : new RegExp(...args);
+            switch (callee.name) {
+                case "Date":
+                    return new Date(...args);
+                case "RegExp":
+                    return new RegExp(...args);
+                case "Set":
+                    return checkSize(new Set(iterableOrEmpty(args[0])));
+                case "Map":
+                    return checkSize(new Map(iterableOrEmpty(args[0])));
+                case "Array":
+                    return checkSize(GLOBAL_FUNCTIONS.Array(...args));
+                case "String":
+                    return new String(...args);
+                case "Number":
+                    return new Number(...args);
+                default:
+                    return new Boolean(...args);
+            }
         }
         default:
             throw new BlockedExpressionError(`syntax "${node.type}" is not allowed`);
