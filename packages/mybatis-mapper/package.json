@@ -21,6 +21,7 @@
     "mysql"
   ],
   "dependencies": {
+    "acorn": "^8.19.2",
     "html-parse-stringify": "3.0.1"
   },
   "license": "Apache-2.0",

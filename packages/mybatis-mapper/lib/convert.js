@@ -1,4 +1,6 @@
-var safeExpr = require('./safeExpr');
+var safeExpression = require('./safeExpression');
+// 이전의 eval 을 계산기로 바꾼다. 느슨한(non-strict) 모드로 eval 과 같게 계산한다.
+var evaluate = function (expr, param) { return safeExpression.evaluateExpression(expr, param, { strict: false }); };
 var convertChildren = function(children, param, namespace, myBatisMapper) {
   if (param == null) {
     param = {};
@@ -79,7 +81,7 @@ var convertParametersInner = function(change, convertString, param) {
     for (var i=0; i<stringTarget.length; i++) {
       target = stringTarget[i];
       var t = target.replace(change + '{', '').replace('}','');
-      var tempParamKey = safeExpr.getPath(param, t);
+      var tempParamKey = evaluate('param.' + t, param);
 
       if (tempParamKey !== undefined){
         var reg = new RegExp('\\' + change + '{' + t + '}', 'g');
@@ -113,13 +115,27 @@ var convertParametersInner = function(change, convertString, param) {
 var convertIf = function(children, param, namespace, myBatisMapper) {
   try{
     var evalString = children.attrs.test;
+
+    // Create Evaluate string
+    evalString = replaceEvalString(evalString, param);
+
+    evalString = evalString.replace(/ and /gi, ' && ');
+    evalString = evalString.replace(/ or /gi, ' || ');
+
+    // replace == to === for strict evaluate
+    evalString = evalString.replace(/==/g, "===");
+    evalString = evalString.replace(/!=/g, "!==");
+
+    evalString = evalString.replace(/^"(.*?)"\.equalsIgnoreCase\( ([a-zA-Z]+\.[a-zA-Z]+) \)/i, `($2 && $2.toUpperCase() === '$1'.toUpperCase())`);
+    evalString = evalString.replace(/\("(.*?)"\.equalsIgnoreCase\( ([a-zA-Z]+\.[a-zA-Z]+) \)/i, `(($2 && $2.toUpperCase() === '$1'.toUpperCase())`);
+
   } catch (err) {
     throw new Error("Error occurred during convert <if> element.");
   }
 
   // Execute Evaluate string
   try {
-    if (safeExpr.evaluate(evalString, param)) {
+    if (evaluate(evalString, param)) {
       var convertString = '';
       for (var i=0, nextChildren; nextChildren=children['children'][i]; i++){
         convertString += convertChildren(nextChildren, param, namespace, myBatisMapper);
@@ -136,7 +152,7 @@ var convertIf = function(children, param, namespace, myBatisMapper) {
 
 var convertForeach = function (children, param, namespace, myBatisMapper) {
   try{
-    var collection = safeExpr.getPath(param, children.attrs.collection);
+    var collection = evaluate('param.' + children.attrs.collection, param);
     var item = children.attrs.item;
     var open = (children.attrs.open == null)? '' : children.attrs.open;
     var close = (children.attrs.close == null)? '' : children.attrs.close;
@@ -176,9 +192,15 @@ var convertChoose = function (children, param, namespace, myBatisMapper) {
       if (whenChildren.type == 'tag' && whenChildren.name.toLowerCase() == 'when'){
         var evalString = whenChildren.attrs.test;
 
+        // Create Evaluate string
+        evalString = replaceEvalString(evalString, param);
+
+        evalString = evalString.replace(/ and /gi, ' && ');
+        evalString = evalString.replace(/ or /gi, ' || ');
+
         // Execute Evaluate string
         try {
-          if (safeExpr.evaluate(evalString, param)) {
+          if (evaluate(evalString, param)) {
             // If <when> condition is true, do it.
             var convertString = '';
             for (var k=0, nextChildren; nextChildren=whenChildren.children[k]; k++){
@@ -306,7 +328,10 @@ var convertSet = function(children, param, namespace, myBatisMapper) {
 var convertBind = function(children, param) {
   var evalString = children.attrs.value;
 
-  param[children.attrs.name] = safeExpr.evaluate(evalString, param);
+  // Create Evaluate string
+  evalString = replaceEvalString(evalString, param);
+
+  param[children.attrs.name] = evaluate(evalString, param);
 
   return param;
 }
@@ -340,6 +365,29 @@ var convertInclude = function(children, param, namespace, myBatisMapper) {
 
 var isDict = function(v) {
   return typeof v==='object' && v!==null && !(v instanceof Array) && !(v instanceof Date);
+}
+
+var replaceEvalString = function(evalString, param) {
+  var keys = Object.keys(param);
+
+  for (var i=0; i<keys.length; i++){
+    var replacePrefix = '';
+    var replacePostfix = '';
+    var paramRegex = null;
+
+    if (isDict(param[keys[i]])) {
+      replacePrefix = ' param.';
+      replacePostfix = '';
+
+      paramRegex = new RegExp('(^|[^a-zA-Z0-9_])(' + keys[i] + '\\.)([a-zA-Z0-9_]+)', 'g');
+    } else {
+      replacePrefix = ' param.';
+      replacePostfix = ' ';
+      paramRegex = new RegExp('(^|[^a-zA-Z0-9_])(' + keys[i] + ')($|[^a-zA-Z0-9_])', 'g');
+    }
+    evalString = evalString.replace(paramRegex, ("$1" + replacePrefix + "$2" + replacePostfix + "$3"));
+  }
+  return evalString;
 }
 
 var uniqueArray = function(a){
