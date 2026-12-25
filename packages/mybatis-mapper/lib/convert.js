@@ -1,6 +1,7 @@
 var safeExpression = require('./safeExpression');
-// 이전의 eval 을 계산기로 바꾼다. 느슨한(non-strict) 모드로 eval 과 같게 계산한다.
-var evaluate = function (expr, param) { return safeExpression.evaluateExpression(expr, param, { strict: false }); };
+// 이전의 eval 을 계산기로 바꾼다. 느슨한(non-strict) 모드로 eval 과 같게 계산하고, 막힌 식이면 까닭만 경고로 남긴다(식과 값은 남기지 않는다).
+var warnBlocked = safeExpression.createBlockedWarner(function (message) { console.warn(message); });
+var evaluate = function (expr, param) { return safeExpression.evaluateExpression(expr, param, { strict: false, onBlocked: warnBlocked }); };
 var convertChildren = function(children, param, namespace, myBatisMapper) {
   if (param == null) {
     param = {};
